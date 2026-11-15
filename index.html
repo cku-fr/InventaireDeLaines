@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#F3EDE2" />
+  <meta name="description" content="Inventaire de pelotes de laine hors-ligne avec calculateur de métrage et scanner EAN." />
+
+  <!-- Support PWA iOS -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Atelier Laine" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./styles.css" />
+  <title>Mon Atelier Laine — Inventaire</title>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- En-tête fixe (Vue Inventaire) -->
+    <header id="inventory-header" class="app-header">
+      <div class="header-top">
+        <div>
+          <h1 class="app-title">Mon Atelier Laine</h1>
+          <p id="header-stats" class="header-stats">0 pelote · 0 m</p>
+        </div>
+        <button id="btn-open-scan" class="btn-primary-sm" type="button" aria-label="Scanner un code-barres EAN">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+            <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+            <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+            <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+            <path d="M7 8v8" />
+            <path d="M11 8v8" />
+            <path d="M15 8v8" />
+            <path d="M18 8v8" />
+          </svg>
+          <span>Scan EAN</span>
+        </button>
+      </div>
+
+      <!-- Recherche -->
+      <div class="search-wrap">
+        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="11" cy="11" r="8" />
+          <path d="m21 21-4.3-4.3" />
+        </svg>
+        <input id="search-input" type="search" placeholder="Filtrer par marque, couleur, lot, matière, EAN..." autocomplete="off" />
+        <button id="btn-clear-search" class="clear-btn hidden" type="button" aria-label="Effacer la recherche">&times;</button>
+      </div>
+
+      <!-- Filtres rapides -->
+      <div class="filters-row">
+        <button id="chip-instock" class="chip" type="button">En stock</button>
+        <select id="filter-material" class="chip-select" aria-label="Filtrer par matière">
+          <option value="">Toutes matières</option>
+        </select>
+        <select id="filter-needle" class="chip-select" aria-label="Filtrer par taille d'aiguilles">
+          <option value="">Toutes aiguilles</option>
+        </select>
+        <select id="sort-select" class="chip-select" aria-label="Trier">
+          <option value="updatedAt">Récents</option>
+          <option value="brand">Marque A–Z</option>
+          <option value="quantityDesc">Stock décroissant</option>
+        </select>
+      </div>
+    </header>
+
+    <!-- Liste des pelotes -->
+    <main id="yarn-list" class="yarn-list" aria-live="polite"></main>
+
+    <!-- Vue Échantillons & Recherche pour un projet -->
+    <section id="swatches-view" class="swatches-view hidden" aria-live="polite">
+      <header class="app-header">
+        <div class="header-top">
+          <div>
+            <h1 class="app-title">Échantillons &amp; Patrons</h1>
+            <p id="swatches-stats" class="header-stats">0 échantillon enregistré</p>
+          </div>
+          <button id="btn-new-swatch" class="btn-primary-sm" type="button">+ Échantillon</button>
+        </div>
+
+        <div class="swatch-search-card">
+          <div class="swatch-search-grid">
+            <label class="field">
+              <span>Mailles / 10 cm</span>
+              <input id="swatch-filter-stitches" type="number" min="1" step="1" placeholder="ex. 23" />
+            </label>
+            <label class="field">
+              <span>Rangs / 10 cm (opt.)</span>
+              <input id="swatch-filter-rows" type="number" min="1" step="1" placeholder="ex. 32" />
+            </label>
+            <label class="field">
+              <span>Métrage min. (m)</span>
+              <input id="swatch-filter-meters" type="number" min="0" step="50" placeholder="ex. 1200" />
+            </label>
+          </div>
+          <div class="tolerance-row">
+            <span class="tolerance-label">Tolérance mailles :</span>
+            <div class="tolerance-chips">
+              <button type="button" class="chip active" data-tolerance="0">Exact</button>
+              <button type="button" class="chip" data-tolerance="1">±1 m.</button>
+              <button type="button" class="chip" data-tolerance="2">±2 m.</button>
+            </div>
+            <button id="btn-reset-swatch-filters" type="button" class="btn-link-sm hidden">Réinitialiser</button>
+          </div>
+        </div>
+      </header>
+
+      <div id="swatches-list" class="yarn-list"></div>
+    </section>
+
+    <!-- Barre inférieure type iOS -->
+    <nav class="bottom-nav" aria-label="Navigation principale">
+      <button id="nav-inventory" class="nav-item active" type="button">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+        <span>Inventaire</span>
+      </button>
+      <button id="nav-swatches" class="nav-item" type="button">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="3" />
+          <path d="M3 9h18M9 3v18" />
+        </svg>
+        <span>Échantillons</span>
+      </button>
+      <button id="nav-add" class="nav-add-btn" type="button">
+        <span>+ Pelote</span>
+      </button>
+      <button id="nav-backup" class="nav-item" type="button">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+        <span>Sauvegarde</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Modale Ajout / Édition Pelote -->
+  <div id="yarn-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="yarn-modal-title">
+    <div class="modal-backdrop" data-close="yarn-modal"></div>
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="yarn-modal-title">Nouvelle pelote</h2>
+        <button class="icon-close" type="button" data-close="yarn-modal" aria-label="Fermer">&times;</button>
+      </div>
+      <form id="yarn-form" class="modal-body">
+        <input type="hidden" id="field-id" />
+
+        <div class="form-row-2">
+          <label class="field">
+            <span>Marque *</span>
+            <input id="field-brand" type="text" required placeholder="ex. Drops, Phildar" />
+          </label>
+          <label class="field">
+            <span>Gamme / Modèle *</span>
+            <input id="field-name" type="text" required placeholder="ex. Merino Extra Fine" />
+          </label>
+        </div>
+
+        <div class="form-row-3">
+          <label class="field">
+            <span>Couleur *</span>
+            <input id="field-color-name" type="text" required placeholder="ex. Sauge" />
+          </label>
+          <label class="field">
+            <span>Code couleur</span>
+            <input id="field-color-code" type="text" placeholder="ex. 48" />
+          </label>
+          <label class="field">
+            <span>Pastille</span>
+            <input id="field-color-hex" type="color" value="#C26D4A" class="color-input" />
+          </label>
+        </div>
+
+        <div class="form-row-2">
+          <label class="field">
+            <span>N° de bain / lot</span>
+            <input id="field-dye-lot" type="text" placeholder="ex. 84210" />
+          </label>
+          <label class="field">
+            <span>Aiguilles / Crochet (mm)</span>
+            <input id="field-needle" type="text" placeholder="ex. 3.5 - 4" />
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Composition / Matières</span>
+          <input id="field-composition" type="text" placeholder="ex. 100% Laine Mérinos" />
+        </label>
+
+        <div class="form-row-2">
+          <label class="field">
+            <span>Poids pelote (g) *</span>
+            <input id="field-weight" type="number" min="1" step="0.5" required value="50" />
+          </label>
+          <label class="field">
+            <span>Métrage pelote (m) *</span>
+            <input id="field-length" type="number" min="1" step="1" required value="105" />
+          </label>
+        </div>
+
+        <div class="form-row-2">
+          <label class="field">
+            <span>Pelotes entières *</span>
+            <input id="field-quantity" type="number" min="0" step="1" required value="1" />
+          </label>
+          <label class="field">
+            <span>Grammes restants (entamée)</span>
+            <input id="field-remaining" type="number" min="0" step="1" placeholder="optionnel" />
+          </label>
+        </div>
+
+        <div class="field">
+          <span>Code-barres EAN</span>
+          <div class="ean-row">
+            <input id="field-ean" type="text" inputmode="numeric" placeholder="ex. 7071723001234" />
+            <button id="btn-scan-in-form" type="button" class="btn-secondary-sm">Scanner</button>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Notes</span>
+          <textarea id="field-notes" rows="2" placeholder="Projet prévu, lieu d'achat..."></textarea>
+        </label>
+
+        <!-- Échantillons associés au modèle -->
+        <div id="yarn-modal-swatches-section" class="yarn-swatches-box hidden">
+          <div class="yarn-swatches-header">
+            <span>Échantillons pour ce fil</span>
+            <button id="btn-add-swatch-from-yarn" type="button" class="btn-link-sm">+ Ajouter</button>
+          </div>
+          <div id="yarn-modal-swatches-list" class="yarn-swatches-list"></div>
+        </div>
+
+        <div class="modal-footer">
+          <button id="btn-delete-yarn" type="button" class="btn-danger hidden">Supprimer</button>
+          <div class="footer-right">
+            <button type="button" class="btn-secondary" data-close="yarn-modal">Annuler</button>
+            <button type="submit" class="btn-primary">Enregistrer</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modale Scanner EAN -->
+  <div id="scanner-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Scanner un code-barres EAN">
+    <div class="scanner-shell">
+      <div class="scanner-top">
+        <h2>Scanner un code-barres EAN</h2>
+        <button id="btn-close-scanner" type="button" class="btn-ghost-light">Fermer</button>
+      </div>
+      <div class="scanner-viewport">
+        <video id="scanner-video" playsinline muted autoplay></video>
+        <div class="scanner-reticle">
+          <div class="scanner-laser"></div>
+        </div>
+      </div>
+      <div class="scanner-bottom">
+        <p id="scanner-status" class="scanner-status">Placez le code-barres de l'étiquette dans le cadre.</p>
+        <div class="manual-ean-row">
+          <input id="manual-ean-input" type="text" inputmode="numeric" placeholder="Ou saisir le code EAN..." />
+          <button id="btn-manual-ean" type="button" class="btn-primary-sm">Valider</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale Sauvegarde (Export / Import) -->
+  <div id="backup-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="backup-modal-title">
+    <div class="modal-backdrop" data-close="backup-modal"></div>
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="backup-modal-title">Sauvegarde &amp; Transfert</h2>
+        <button class="icon-close" type="button" data-close="backup-modal" aria-label="Fermer">&times;</button>
+      </div>
+      <div class="modal-body backup-body">
+        <p class="backup-desc">
+          Vos données sont stockées localement sur cet appareil (IndexedDB). Exportez régulièrement une sauvegarde JSON pour ne rien perdre ou transférer votre stock vers un autre appareil.
+        </p>
+
+        <div class="backup-section">
+          <h3>Exporter</h3>
+          <div class="backup-actions">
+            <button id="btn-export-json" type="button" class="btn-primary">Exporter en JSON</button>
+            <button id="btn-export-csv" type="button" class="btn-secondary">Exporter en CSV (Excel)</button>
+          </div>
+        </div>
+
+        <div class="backup-section">
+          <h3>Importer une sauvegarde JSON</h3>
+          <label class="import-mode-row">
+            <input type="radio" name="import-mode" value="merge" checked />
+            <span>Fusionner avec l'inventaire actuel</span>
+          </label>
+          <label class="import-mode-row">
+            <input type="radio" name="import-mode" value="replace" />
+            <span>Remplacer tout l'inventaire</span>
+          </label>
+          <input id="import-file-input" type="file" accept=".json,application/json" class="file-input" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale Ajout / Édition Échantillon -->
+  <div id="swatch-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="swatch-modal-title">
+    <div class="modal-backdrop" data-close="swatch-modal"></div>
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="swatch-modal-title">Nouvel échantillon (10×10 cm)</h2>
+        <button class="icon-close" type="button" data-close="swatch-modal" aria-label="Fermer">&times;</button>
+      </div>
+      <form id="swatch-form" class="modal-body">
+        <input type="hidden" id="swatch-id" />
+
+        <div class="form-row-2">
+          <label class="field">
+            <span>Marque du fil *</span>
+            <input id="swatch-brand" type="text" list="brands-datalist" required placeholder="ex. Drops" />
+          </label>
+          <label class="field">
+            <span>Modèle / Gamme *</span>
+            <input id="swatch-name" type="text" list="names-datalist" required placeholder="ex. Baby Merino" />
+          </label>
+        </div>
+
+        <datalist id="brands-datalist"></datalist>
+        <datalist id="names-datalist"></datalist>
+
+        <div class="form-row-3-even">
+          <label class="field">
+            <span>Mailles / 10 cm *</span>
+            <input id="swatch-stitches" type="number" min="1" step="0.5" required placeholder="ex. 23" />
+          </label>
+          <label class="field">
+            <span>Rangs / 10 cm</span>
+            <input id="swatch-rows" type="number" min="1" step="0.5" placeholder="ex. 32" />
+          </label>
+          <label class="field">
+            <span>Aiguille (mm) *</span>
+            <input id="swatch-needle" type="text" required placeholder="ex. 3" />
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Point / Notes (lavé, bloqué...)</span>
+          <input id="swatch-notes" type="text" placeholder="ex. Jersey endroit, lavé et bloqué" />
+        </label>
+
+        <div class="modal-footer">
+          <button id="btn-delete-swatch" type="button" class="btn-danger hidden">Supprimer</button>
+          <div class="footer-right">
+            <button type="button" class="btn-secondary" data-close="swatch-modal">Annuler</button>
+            <button type="submit" class="btn-primary">Enregistrer</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
