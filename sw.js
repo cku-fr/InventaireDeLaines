@@ -1,4 +1,4 @@
-const CACHE_NAME = 'atelier-laine-v3';
+const CACHE_NAME = 'atelier-laine-v5';
 
 const PRECACHE_ASSETS = [
   './',
@@ -13,14 +13,20 @@ const PRECACHE_ASSETS = [
   './src/calculations.js',
   './src/filters.js',
   './src/swatches.js',
-  './src/scanner.js'
+  './src/scanner.js',
+  './vendor/zxing.min.js'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_ASSETS))
   );
-  self.skipWaiting();
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -36,36 +42,34 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+function fetchAndCache(request) {
+  return fetch(request).then((response) => {
+    if (response && (response.status === 200 || response.type === 'opaque')) {
+      const clone = response.clone();
+      caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+    }
+    return response;
+  });
+}
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
   const url = new URL(event.request.url);
 
-  // Cache-first for local assets, network-first with cache fallback for CDN (e.g. ZXing)
-  if (url.origin === self.location.origin) {
+  // Cache-first for local assets and immutable Google font files (fonts.gstatic.com)
+  if (url.origin === self.location.origin || url.hostname === 'fonts.gstatic.com') {
     event.respondWith(
       caches.match(event.request).then((cached) => {
         if (cached) return cached;
-        return fetch(event.request).then((response) => {
-          if (response && response.status === 200) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-          }
-          return response;
-        });
+        return fetchAndCache(event.request);
       })
     );
-  } else {
-    event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-          }
-          return response;
-        })
-        .catch(() => caches.match(event.request))
-    );
+    return;
   }
+
+  // Network-first with cache fallback for fonts.googleapis.com and CDN scripts (e.g. ZXing)
+  event.respondWith(
+    fetchAndCache(event.request).catch(() => caches.match(event.request))
+  );
 });

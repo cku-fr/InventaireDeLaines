@@ -115,12 +115,160 @@ const els = {
   btnManualEan: document.getElementById('btn-manual-ean'),
 
   backupModal: document.getElementById('backup-modal'),
+  backupLastDate: document.getElementById('backup-last-date'),
   btnExportJson: document.getElementById('btn-export-json'),
   btnExportCsv: document.getElementById('btn-export-csv'),
   importFileInput: document.getElementById('import-file-input'),
 
+  swUpdateBanner: document.getElementById('sw-update-banner'),
+  btnSwUpdate: document.getElementById('btn-sw-update'),
+
   toast: document.getElementById('toast')
 };
+
+const LAST_BACKUP_STORAGE_KEY = 'atelier-laine-last-backup';
+const HOLD_DELETE_DURATION_MS = 1000;
+const HOLD_DELETE_LABEL = 'Maintenir pour supprimer';
+const HOLD_DELETE_ARMED_LABEL = 'Appuyer encore pour confirmer';
+
+const modalStack = [];
+let waitingServiceWorker = null;
+
+function sanitizeHexColor(hex, fallback = '#C26D4A') {
+  const value = String(hex ?? '').trim();
+  return /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
+}
+
+function recordBackupTimestamp() {
+  try {
+    localStorage.setItem(LAST_BACKUP_STORAGE_KEY, new Date().toISOString());
+  } catch (_) {}
+  updateBackupLastDateUI();
+}
+
+function updateBackupLastDateUI() {
+  if (!els.backupLastDate) return;
+  let raw = null;
+  try {
+    raw = localStorage.getItem(LAST_BACKUP_STORAGE_KEY);
+  } catch (_) {}
+
+  if (!raw) {
+    els.backupLastDate.textContent = 'Aucune sauvegarde récente enregistrée sur cet appareil.';
+    return;
+  }
+
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) {
+    els.backupLastDate.textContent = 'Aucune sauvegarde récente enregistrée sur cet appareil.';
+    return;
+  }
+
+  const formatted = date.toLocaleString('fr-FR', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+  els.backupLastDate.textContent = `Dernière sauvegarde : ${formatted}`;
+}
+
+function showModal(modalEl) {
+  if (!modalEl || !modalEl.classList.contains('hidden')) return;
+  const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  modalStack.push({ modalEl, trigger });
+  modalEl.classList.remove('hidden');
+  document.body.classList.add('modal-open');
+}
+
+function syncModalBodyLock() {
+  const anyOpen = modalStack.some(({ modalEl }) => !modalEl.classList.contains('hidden'));
+  document.body.classList.toggle('modal-open', anyOpen);
+}
+
+function bindHoldToDelete(buttonEl, onConfirm, durationMs = HOLD_DELETE_DURATION_MS) {
+  if (!buttonEl) return () => {};
+
+  const labelEl = buttonEl.querySelector('.hold-label');
+  buttonEl.style.setProperty('--hold-duration', `${durationMs}ms`);
+
+  let holdTimer = null;
+  let armTimer = null;
+  let isHolding = false;
+  let isArmed = false;
+
+  const setLabel = (text) => {
+    if (labelEl) labelEl.textContent = text;
+    else buttonEl.textContent = text;
+  };
+
+  const resetHold = () => {
+    clearTimeout(holdTimer);
+    holdTimer = null;
+    isHolding = false;
+    buttonEl.classList.remove('is-holding');
+  };
+
+  const resetAll = () => {
+    resetHold();
+    clearTimeout(armTimer);
+    armTimer = null;
+    isArmed = false;
+    buttonEl.classList.remove('is-armed');
+    setLabel(HOLD_DELETE_LABEL);
+  };
+
+  const triggerConfirm = () => {
+    resetAll();
+    navigator.vibrate?.(15);
+    onConfirm();
+  };
+
+  buttonEl.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    resetHold();
+    isHolding = true;
+    buttonEl.classList.add('is-holding');
+    holdTimer = setTimeout(() => {
+      if (!isHolding) return;
+      triggerConfirm();
+    }, durationMs);
+  });
+
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((evt) => {
+    buttonEl.addEventListener(evt, () => {
+      if (isHolding) resetHold();
+    });
+  });
+
+  buttonEl.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+  });
+
+  buttonEl.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    if (isArmed) {
+      triggerConfirm();
+      return;
+    }
+    resetHold();
+    isArmed = true;
+    buttonEl.classList.add('is-armed');
+    setLabel(HOLD_DELETE_ARMED_LABEL);
+    clearTimeout(armTimer);
+    armTimer = setTimeout(() => {
+      resetAll();
+    }, 3000);
+  });
+
+  buttonEl.addEventListener('blur', () => {
+    resetAll();
+  });
+
+  return resetAll;
+}
 
 let toastTimer = null;
 function showToast(message) {
@@ -228,7 +376,7 @@ function renderInventory() {
 
       return `
         <article class="yarn-card" data-id="${escapeHtml(y.id)}">
-          <div class="yarn-stripe" style="background-color: ${escapeHtml(y.colorHex || '#C26D4A')}"></div>
+          <div class="yarn-stripe" style="background-color: ${sanitizeHexColor(y.colorHex)}"></div>
           <div class="yarn-card-body">
             <div class="yarn-card-top">
               <div class="yarn-title-group">
@@ -320,7 +468,7 @@ function renderSwatches() {
               .map(
                 ({ yarn, meters }) => `
               <span class="stock-lot-pill">
-                <span class="stock-lot-dot" style="background:${escapeHtml(yarn.colorHex || '#C26D4A')}"></span>
+                <span class="stock-lot-dot" style="background:${sanitizeHexColor(yarn.colorHex)}"></span>
                 <span>${escapeHtml(yarn.colorName)} : <strong>${meters.toLocaleString('fr-FR')} m</strong></span>
               </span>
             `
@@ -349,12 +497,26 @@ function renderSwatches() {
 }
 
 async function refreshData() {
-  const [yarns, swatches] = await Promise.all([getAllYarns(), getAllSwatches()]);
-  state.yarns = yarns;
-  state.swatches = swatches;
-  updateFilterOptions();
-  renderInventory();
-  if (state.activeTab === 'swatches') renderSwatches();
+  try {
+    const [yarns, swatches] = await Promise.all([getAllYarns(), getAllSwatches()]);
+    state.yarns = yarns;
+    state.swatches = swatches;
+    updateFilterOptions();
+    renderInventory();
+    if (state.activeTab === 'swatches') renderSwatches();
+  } catch (err) {
+    console.error('Erreur IndexedDB :', err);
+    els.yarnList.innerHTML = `
+      <div class="empty-state" role="alert">
+        <h2>Impossible d'accéder à vos données</h2>
+        <p>Le stockage local (IndexedDB) a rencontré une erreur. Vérifiez que l'espace de stockage de l'appareil n'est pas saturé puis réessayez.</p>
+        <div class="empty-actions">
+          <button id="btn-retry-load" type="button" class="btn-primary">Réessayer</button>
+        </div>
+      </div>
+    `;
+    document.getElementById('btn-retry-load')?.addEventListener('click', refreshData);
+  }
 }
 
 async function adjustQuantity(id, delta) {
@@ -392,6 +554,7 @@ function renderYarnModalSwatches(brand, name) {
 }
 
 function openYarnModal(yarn = null, prefillEan = '') {
+  resetDeleteYarnHold();
   els.yarnForm.reset();
   if (yarn) {
     els.yarnModalTitle.textContent = 'Modifier la pelote';
@@ -400,7 +563,7 @@ function openYarnModal(yarn = null, prefillEan = '') {
     els.fieldName.value = yarn.name || '';
     els.fieldColorName.value = yarn.colorName || '';
     els.fieldColorCode.value = yarn.colorCode || '';
-    els.fieldColorHex.value = yarn.colorHex || '#C26D4A';
+    els.fieldColorHex.value = sanitizeHexColor(yarn.colorHex);
     els.fieldDyeLot.value = yarn.dyeLot || '';
     els.fieldNeedle.value = yarn.needleSizeMm || '';
     els.fieldComposition.value = yarn.composition || '';
@@ -423,10 +586,11 @@ function openYarnModal(yarn = null, prefillEan = '') {
     els.btnDeleteYarn.classList.add('hidden');
     els.yarnModalSwatchesSection.classList.add('hidden');
   }
-  els.yarnModal.classList.remove('hidden');
+  showModal(els.yarnModal);
 }
 
 function openSwatchModal(swatch = null, prefill = {}) {
+  resetDeleteSwatchHold();
   els.swatchForm.reset();
   if (swatch) {
     els.swatchModalTitle.textContent = 'Modifier l’échantillon';
@@ -446,18 +610,32 @@ function openSwatchModal(swatch = null, prefill = {}) {
     els.swatchNeedle.value = prefill.needleSizeMm || '';
     els.btnDeleteSwatch.classList.add('hidden');
   }
-  els.swatchModal.classList.remove('hidden');
+  showModal(els.swatchModal);
 }
 
 function closeModal(modalEl) {
+  if (!modalEl || modalEl.classList.contains('hidden')) return;
   modalEl.classList.add('hidden');
+  if (modalEl === els.yarnModal) resetDeleteYarnHold();
+  if (modalEl === els.swatchModal) resetDeleteSwatchHold();
+
+  const idx = modalStack.findIndex((entry) => entry.modalEl === modalEl);
+  let trigger = null;
+  if (idx !== -1) {
+    trigger = modalStack[idx].trigger;
+    modalStack.splice(idx, 1);
+  }
+  syncModalBodyLock();
+  if (trigger && trigger.isConnected) {
+    trigger.focus();
+  }
 }
 
 async function openScanner(target = 'global') {
   state.scannerTarget = target;
   els.manualEanInput.value = '';
   els.scannerStatus.textContent = 'Activation de la caméra...';
-  els.scannerModal.classList.remove('hidden');
+  showModal(els.scannerModal);
 
   if (state.scannerCleanup) {
     state.scannerCleanup();
@@ -505,7 +683,20 @@ function handleScannedCode(rawCode) {
   }
 }
 
-function downloadFile(content, filename, mimeType) {
+async function downloadFile(content, filename, mimeType) {
+  const file = new File([content], filename, { type: mimeType });
+  if (navigator.share && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: filename });
+      return { ok: true, shared: true };
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        return { ok: false, cancelled: true };
+      }
+      // Fallback vers le téléchargement classique si le partage échoue
+    }
+  }
+
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -515,6 +706,7 @@ function downloadFile(content, filename, mimeType) {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+  return { ok: true, shared: false };
 }
 
 async function loadSampleYarns() {
@@ -726,7 +918,18 @@ els.btnManualEan.addEventListener('click', () => {
 });
 
 els.navBackup.addEventListener('click', () => {
-  els.backupModal.classList.remove('hidden');
+  updateBackupLastDateUI();
+  showModal(els.backupModal);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || modalStack.length === 0) return;
+  const top = modalStack[modalStack.length - 1];
+  if (top.modalEl === els.scannerModal) {
+    closeScanner();
+  } else {
+    closeModal(top.modalEl);
+  }
 });
 
 document.querySelectorAll('[data-close]').forEach((el) => {
@@ -750,7 +953,7 @@ els.yarnForm.addEventListener('submit', async (e) => {
     name: els.fieldName.value.trim(),
     colorName: els.fieldColorName.value.trim(),
     colorCode: els.fieldColorCode.value.trim(),
-    colorHex: els.fieldColorHex.value || '#C26D4A',
+    colorHex: sanitizeHexColor(els.fieldColorHex.value),
     dyeLot: els.fieldDyeLot.value.trim(),
     needleSizeMm: els.fieldNeedle.value.trim(),
     composition: els.fieldComposition.value.trim(),
@@ -768,7 +971,7 @@ els.yarnForm.addEventListener('submit', async (e) => {
   showToast(existing ? 'Pelote mise à jour' : 'Pelote ajoutée');
 });
 
-els.btnDeleteYarn.addEventListener('click', async () => {
+const resetDeleteYarnHold = bindHoldToDelete(els.btnDeleteYarn, async () => {
   const id = els.fieldId.value;
   if (!id) return;
   await deleteYarn(id);
@@ -803,7 +1006,7 @@ els.swatchForm.addEventListener('submit', async (e) => {
   showToast(existing ? 'Échantillon mis à jour' : 'Échantillon enregistré');
 });
 
-els.btnDeleteSwatch.addEventListener('click', async () => {
+const resetDeleteSwatchHold = bindHoldToDelete(els.btnDeleteSwatch, async () => {
   const id = els.swatchId.value;
   if (!id) return;
   await deleteSwatch(id);
@@ -815,20 +1018,30 @@ els.btnDeleteSwatch.addEventListener('click', async () => {
   showToast('Échantillon supprimé');
 });
 
-els.btnExportJson.addEventListener('click', () => {
+els.btnExportJson.addEventListener('click', async () => {
   const dateStr = new Date().toISOString().slice(0, 10);
-  downloadFile(
+  const result = await downloadFile(
     serializeYarnsToJson(state.yarns, state.swatches),
     `inventaire-laines-${dateStr}.json`,
     'application/json'
   );
-  showToast('Sauvegarde JSON téléchargée');
+  if (result.ok) {
+    recordBackupTimestamp();
+    showToast(result.shared ? 'Sauvegarde JSON partagée' : 'Sauvegarde JSON téléchargée');
+  }
 });
 
-els.btnExportCsv.addEventListener('click', () => {
+els.btnExportCsv.addEventListener('click', async () => {
   const dateStr = new Date().toISOString().slice(0, 10);
-  downloadFile(serializeYarnsToCsv(state.yarns), `inventaire-laines-${dateStr}.csv`, 'text/csv;charset=utf-8');
-  showToast('Export CSV téléchargé');
+  const result = await downloadFile(
+    serializeYarnsToCsv(state.yarns),
+    `inventaire-laines-${dateStr}.csv`,
+    'text/csv;charset=utf-8'
+  );
+  if (result.ok) {
+    recordBackupTimestamp();
+    showToast(result.shared ? 'Export CSV partagé' : 'Export CSV téléchargé');
+  }
 });
 
 els.importFileInput.addEventListener('change', async (e) => {
@@ -855,10 +1068,47 @@ els.importFileInput.addEventListener('change', async (e) => {
   }
 });
 
-// Enregistrement du Service Worker PWA
+// Demande de stockage persistant (iOS / Safari PWA)
+navigator.storage?.persist?.().catch(() => {});
+
+// Enregistrement et mise à jour contrôlée du Service Worker PWA
+function showSwUpdateBanner(worker) {
+  waitingServiceWorker = worker;
+  els.swUpdateBanner?.classList.remove('hidden');
+}
+
+els.btnSwUpdate?.addEventListener('click', () => {
+  if (!waitingServiceWorker) return;
+  els.swUpdateBanner?.classList.add('hidden');
+  waitingServiceWorker.postMessage({ type: 'SKIP_WAITING' });
+});
+
 if ('serviceWorker' in navigator) {
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshing) return;
+    refreshing = true;
+    window.location.reload();
+  });
+
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker
+      .register('./sw.js')
+      .then((registration) => {
+        if (registration.waiting) {
+          showSwUpdateBanner(registration.waiting);
+        }
+        registration.addEventListener('updatefound', () => {
+          const newWorker = registration.installing;
+          if (!newWorker) return;
+          newWorker.addEventListener('statechange', () => {
+            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              showSwUpdateBanner(newWorker);
+            }
+          });
+        });
+      })
+      .catch(() => {});
   });
 }
 

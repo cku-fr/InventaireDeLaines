@@ -1,4 +1,4 @@
-const ZXING_CDN = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
+const ZXING_LOCAL_SRC = './vendor/zxing.min.js';
 
 let zxingLoadPromise = null;
 
@@ -8,13 +8,13 @@ function loadZXing() {
 
   zxingLoadPromise = new Promise((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = ZXING_CDN;
+    script.src = ZXING_LOCAL_SRC;
     script.async = true;
     script.onload = () => {
       if (window.ZXing) resolve(window.ZXing);
       else reject(new Error('ZXing non disponible après chargement.'));
     };
-    script.onerror = () => reject(new Error('Impossible de charger le décodeur EAN (vérifiez votre connexion lors du premier scan).'));
+    script.onerror = () => reject(new Error('Impossible de charger le décodeur EAN local.'));
     document.head.appendChild(script);
   });
   return zxingLoadPromise;
