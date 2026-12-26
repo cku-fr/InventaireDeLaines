@@ -1,4 +1,4 @@
-const CACHE_NAME = 'atelier-laine-v6';
+const CACHE_NAME = 'atelier-laine-v7';
 
 const PRECACHE_ASSETS = [
   './',
@@ -19,7 +19,11 @@ const PRECACHE_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_ASSETS))
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        cache.addAll(PRECACHE_ASSETS.map((url) => new Request(url, { cache: 'reload' })))
+      )
   );
 });
 
