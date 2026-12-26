@@ -1,4 +1,4 @@
-const CACHE_NAME = 'atelier-laine-v5';
+const CACHE_NAME = 'atelier-laine-v6';
 
 const PRECACHE_ASSETS = [
   './',
